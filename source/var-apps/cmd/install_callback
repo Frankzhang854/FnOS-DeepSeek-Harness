@@ -1,0 +1,57 @@
+#!/bin/bash
+# cmd/install_callback —— 安装后初始化（幂等）
+set -u
+. "$TRIM_APPDEST/bin/dsh-lib.sh"
+load_conf
+
+mkdir -p "$TRIM_PKGETC" "$TRIM_PKGVAR/log" "$TRIM_PKGVAR/runtime" "$TRIM_PKGVAR/workspace"
+chmod 755 "$TRIM_PKGVAR" 2>/dev/null
+
+# root 生命周期第一步：修复 /vol1 权限并安装 dsh-vol1-perm.timer 守护
+if [ -f "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
+    bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
+fi
+
+# 默认配置（用户可改镜像源）
+if [ ! -f "$TRIM_PKGETC/dsh.conf" ]; then
+    cat > "$TRIM_PKGETC/dsh.conf" <<EOF
+# npm 源（默认国内镜像，可改回官方 https://registry.npmjs.org）
+NPM_REGISTRY="$NPM_REGISTRY"
+# Node.js 下载镜像（用于 Node 运行时自动更新）
+NODE_MIRROR="$NODE_MIRROR"
+# 反向代理对外监听地址（默认 0.0.0.0，监听全部 IPv4 网卡）
+# DSH_PROXY_BIND="0.0.0.0"
+# DSH 内部后端端口（默认 3081，不能与对外端口相同）
+# DSH_INTERNAL_PORT="3081"
+# 额外可信 Host（空格分隔；本机非回环 IPv4 和主机名会自动加入）
+# DSH_TRUSTED_HOSTS="11.11.11.13"
+# 公告地址（默认 http://<物理局域网IP>:<对外端口>/；二维码需用虚拟 IP 时再设置）
+# DSH_PUBLIC_URL="http://11.11.11.13:3080/"
+# 可信 IP 段（CIDR）可直接在应用控制面板的「可信 IP 段」中填写，保存后立即生效；
+# 也可写入 $TRIM_PKGVAR/trusted-cidrs（空格/换行分隔）。
+EOF
+fi
+
+# 保存端口（向导值或默认 3080）
+save_port
+
+# 解出当前架构的内置 Node 运行时（快速，不联网）
+ensure_node_runtime || exit 1
+
+# 可执行权限
+chmod 755 "$TRIM_APPDEST/bin/"*.sh 2>/dev/null
+chmod 755 "$TRIM_APPDEST/bin/dsh-vol1-perm" 2>/dev/null
+chmod 755 "$TRIM_APPDEST/bin/dsh-proxy.mjs" 2>/dev/null
+chmod 755 "$TRIM_APPDEST/ui/index.cgi" 2>/dev/null
+
+# 安装回调以 root 运行，必须把数据/配置目录交给运行用户，
+# 否则服务降权后写 web.url、日志等会 Permission denied，状态页显示未就绪。
+chown -R dsh-runner:dsh-runner "$TRIM_PKGVAR" "$TRIM_PKGETC" 2>/dev/null || true
+chmod 755 "$TRIM_PKGVAR" "$TRIM_PKGETC" 2>/dev/null || true
+
+# 把控制面板地址按本机实际 IP 写进「应用说明」与「设置页提示」。
+# 0.3.14 起本回调以 root 运行，可直接写入 /var/apps/<app>/wizard/config；
+# app/ui/index.cgi 的 root 入口仍会在打开面板时同步。
+refresh_app_text
+
+exit 0

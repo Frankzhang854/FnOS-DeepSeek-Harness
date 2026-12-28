@@ -1,0 +1,14 @@
+#!/bin/bash
+# cmd/config_callback —— 端口等配置变更后：保存端口并重启服务
+set -u
+. "$TRIM_APPDEST/bin/dsh-lib.sh"
+load_conf
+save_port
+refresh_app_text
+
+# 若服务在运行则重启以应用新端口
+if dsh_status; then
+    stop_dsh_quiet
+    start_dsh || exit 1
+fi
+exit 0

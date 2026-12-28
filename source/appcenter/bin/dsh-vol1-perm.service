@@ -1,0 +1,7 @@
+[Unit]
+Description=Keep /vol1 readable so DSH attachment persistence can fsync every ancestor
+Documentation=file:/usr/local/bin/dsh-vol1-perm
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/dsh-vol1-perm

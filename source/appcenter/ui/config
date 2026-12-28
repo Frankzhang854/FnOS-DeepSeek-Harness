@@ -1,0 +1,11 @@
+{
+  ".url": {
+    "deepseek-harness.main": {
+      "title": "DeepSeek Harness",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "url": "/cgi/ThirdParty/deepseek-harness/index.cgi/",
+      "allUsers": true
+    }
+  }
+}

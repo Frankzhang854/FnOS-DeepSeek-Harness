@@ -1,0 +1,27 @@
+[
+  {
+    "stepTitle": "DeepSeek Harness 设置",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "版本升级地址：应用中心「应用介绍」里可直接点击「版本升级地址 / Update panel」；打开过一次应用后，这里也会自动填入本机完整地址，便于复制收藏。修改端口后需在应用中心重启应用才能生效。卸载应用时是否连带删除数据（配置、插件、DSH 本体），可在应用控制面板的「卸载」一栏切换，默认保留。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_port",
+        "label": "服务端口",
+        "initValue": "3080",
+        "rules": [
+          {
+            "required": true,
+            "message": "请输入端口号"
+          },
+          {
+            "pattern": "^[0-9]{2,5}$",
+            "message": "请输入 2-5 位数字端口"
+          }
+        ]
+      }
+    ]
+  }
+]

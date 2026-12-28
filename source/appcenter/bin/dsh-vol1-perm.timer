@@ -1,0 +1,11 @@
+[Unit]
+Description=30s guard for /vol1 permissions (DSH image/file attachments)
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=30s
+Persistent=true
+Unit=dsh-vol1-perm.service
+
+[Install]
+WantedBy=timers.target

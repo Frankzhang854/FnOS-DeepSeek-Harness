@@ -1,0 +1,21 @@
+#!/bin/sh
+# Keep /vol1 readable so DSH attachment persistence can fsync every ancestor.
+# 飞牛会把 /vol1 重置为 d---------；DSH 附件持久化需要 dsh-runner 能 open(O_RDONLY) 它。
+VOL=/vol1
+TAG=dsh-vol1-perm
+
+perms=$(stat -c %A "$VOL" 2>/dev/null) || { logger -t "$TAG" "cannot stat $VOL"; exit 1; }
+
+# other 位同时具备 r 和 x 即视为健康
+case "$perms" in
+  d??????r?x) exit 0 ;;
+esac
+
+out=$(/bin/chmod o+rx "$VOL" 2>&1)
+rc=$?
+if [ "$rc" -eq 0 ]; then
+  logger -t "$TAG" "restored other permissions on $VOL (was $perms)"
+else
+  logger -t "$TAG" "FAILED to restore permissions on $VOL (was $perms, rc=$rc): $out"
+fi
+exit "$rc"

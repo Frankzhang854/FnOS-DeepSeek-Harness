@@ -1,0 +1,106 @@
+#!/bin/bash
+# cmd/main —— 运行控制：start / stop / status
+set -u
+. "$TRIM_APPDEST/bin/dsh-lib.sh"
+load_conf
+mkdir -p "$TRIM_PKGVAR/log"
+
+case "$1" in
+  start)
+    # DSH 附件持久化会 fsync DSH_HOME 所有祖先目录直到文件系统根 ——
+    # /vol1 必须 dsh-runner 可读，否则图片/文件附件一律 EACCES（2026-10-26 附件修复）
+    chmod o+rx /vol1 2>/dev/null || true
+    # 0. 按当前 IP 刷新「应用说明 / 设置页」里的控制面板地址（DHCP 换 IP 也能跟上）
+    refresh_app_text
+    # 安装回调执行时应用中心的 manifest 可能还没落到 /var/apps/<app>/，
+    # 这里补一次延迟刷新，确保首次安装后说明里也有地址。
+    APPDEST="$TRIM_APPDEST" setsid bash -c '
+        sleep 10
+        . "$APPDEST/bin/dsh-lib.sh"
+        load_conf
+        refresh_app_text
+    ' >/dev/null 2>&1 &
+
+    # 1. 解出内置 Node 运行时（幂等，离线完成）
+    ensure_node_runtime || exit 1
+
+    # 2. 首次启动：后台安装 DSH（约 600MB，避免阻塞应用中心 start 流程）
+    if ! dsh_installed; then
+        if [ -f "$TRIM_PKGVAR/.installing" ]; then
+            # 后台安装进行中
+            echo "DSH 组件正在后台安装，请稍候（查看 $TRIM_PKGVAR/log/install.log）" > "$TRIM_TEMP_LOGFILE" 2>/dev/null
+            exit 0
+        fi
+        touch "$TRIM_PKGVAR/.installing"
+        APPDEST="$TRIM_APPDEST" PKGVAR="$TRIM_PKGVAR" \
+        setsid bash -c '
+            # 标记"我自己就是安装器"：让 stop_dsh_quiet 不要按 install.pid 杀自己
+            export DSH_IN_INSTALLER=1
+            echo $$ > "$PKGVAR/install.pid"
+            # 无论成功失败退出都清掉"安装中"标记，避免应用中心一直判定未就绪
+            trap "rm -f \"$PKGVAR/.installing\" \"$PKGVAR/install.pid\"" EXIT INT TERM
+            . "$APPDEST/bin/dsh-lib.sh"
+            load_conf
+            mkdir -p "$PKGVAR/log"
+            LOG="$PKGVAR/log/install.log"
+            if ! install_dsh; then
+                echo "[$(date "+%F %T")] DSH 安装失败，请查看上方日志" >> "$LOG"
+                exit 1
+            fi
+            if start_dsh; then
+                echo "[$(date "+%F %T")] DSH 已拉起，等待 Web 服务就绪（首次约 20-30 秒）" >> "$LOG"
+            else
+                echo "[$(date "+%F %T")] DSH 启动失败（rc=$?），请查看 dsh.log" >> "$LOG"
+                exit 1
+            fi
+            ensure_pnpm
+            # 安装完成后立即检测 Node / DSH 是否有更新（只比对版本，同版本不重复下载）
+            check_updates
+            background_update_dsh
+            background_update_node
+            refresh_app_text
+            echo "[$(date "+%F %T")] 首次安装流程全部完成" >> "$LOG"
+        ' >> "$TRIM_PKGVAR/log/install.log" 2>&1 < /dev/null &
+        echo "首次启动正在后台安装 DSH 组件（约 600MB），数分钟后即可访问" > "$TRIM_TEMP_LOGFILE" 2>/dev/null
+        exit 0
+    fi
+
+    # 3. 正常启动（DSH 已安装）
+    if start_dsh; then
+        # 4. 保障 pnpm 可用（DSH 安装插件依赖，幂等且通常秒过）
+        ensure_pnpm
+        # 5. 后台跟随官方更新（DSH + Node，24h 节流）
+        #    首次安装尚未收尾时跳过，避免安装器刚装完又重复下载一遍
+        if [ ! -f "$TRIM_PKGVAR/.installing" ]; then
+            background_update_dsh
+        fi
+        background_update_node
+        exit 0
+    fi
+    exit 1
+    ;;
+
+  stop)
+    stop_dsh_quiet
+    exit 0
+    ;;
+
+  status)
+    # 注意：首次安装期间必须返回"运行中"，否则应用中心会判定已停止并关掉应用
+    if dsh_status; then
+        exit 0
+    fi
+    if [ -f "$TRIM_PKGVAR/.installing" ]; then
+        ipid=$(cat "$TRIM_PKGVAR/install.pid" 2>/dev/null)
+        if [ -n "${ipid:-}" ] && kill -0 "$ipid" 2>/dev/null; then
+            exit 0
+        fi
+    fi
+    exit 3
+    ;;
+
+  *)
+    echo "Usage: $0 {start|stop|status}" > "$TRIM_TEMP_LOGFILE" 2>/dev/null
+    exit 1
+    ;;
+esac

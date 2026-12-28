@@ -1,0 +1,8 @@
+#!/bin/bash
+# cmd/upgrade_init —— 升级前停止服务
+set -u
+if [ -f "$TRIM_APPDEST/bin/dsh-lib.sh" ]; then
+    . "$TRIM_APPDEST/bin/dsh-lib.sh"
+    stop_dsh_quiet
+fi
+exit 0

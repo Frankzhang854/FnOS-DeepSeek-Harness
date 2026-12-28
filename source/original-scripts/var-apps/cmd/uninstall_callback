@@ -1,0 +1,23 @@
+#!/bin/bash
+# cmd/uninstall_callback —— 卸载清理
+#
+# 是否删除应用数据由控制面板「卸载」一栏的开关决定：
+# 勾选后会在应用数据目录写入标记文件 uninstall-purge，这里读它决定是否清空。
+# 默认不删除：重装/升级后配置、插件、会话都还在。
+set -u
+VAR="${TRIM_PKGVAR:-}"
+ETC="${TRIM_PKGETC:-}"
+
+if [ -n "$VAR" ] && [ -f "$VAR/uninstall-purge" ]; then
+    # 兜底停服务
+    if [ -f "$VAR/dsh.pid" ]; then
+        kill "$(cat "$VAR/dsh.pid" 2>/dev/null)" 2>/dev/null
+    fi
+    sleep 1
+    rm -rf "$VAR"/.[!.]* "$VAR"/* 2>/dev/null
+    if [ -n "$ETC" ]; then
+        rm -rf "$ETC"/.[!.]* "$ETC"/* 2>/dev/null
+    fi
+fi
+
+exit 0

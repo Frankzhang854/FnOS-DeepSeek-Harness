@@ -1,0 +1,11 @@
+#!/bin/bash
+# cmd/install_init —— 安装文件应用前（架构自检）
+set -u
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64|aarch64) exit 0 ;;
+  *)
+    echo "DeepSeek Harness 仅支持 x86_64 / aarch64 架构，当前: $ARCH" > "$TRIM_TEMP_LOGFILE" 2>/dev/null
+    exit 1
+    ;;
+esac

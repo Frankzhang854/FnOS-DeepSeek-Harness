@@ -1,0 +1,24 @@
+#!/bin/bash
+# cmd/config_callback —— 端口等配置变更后：保存端口并重启服务
+set -u
+
+if [ "$(id -u)" = "0" ]; then
+    APP_USER="${TRIM_USERNAME:-dsh-runner}"
+    if [ -f "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
+        bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
+    fi
+    RUNUSER=$(command -v runuser 2>/dev/null || echo /usr/sbin/runuser)
+    exec "$RUNUSER" -u "$APP_USER" -- "$0" "$@" || exit 1
+fi
+
+. "$TRIM_APPDEST/bin/dsh-lib.sh"
+load_conf
+save_port
+refresh_app_text
+
+# 若服务在运行则重启以应用新端口
+if dsh_status; then
+    stop_dsh_quiet
+    start_dsh || exit 1
+fi
+exit 0

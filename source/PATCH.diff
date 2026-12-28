@@ -1,0 +1,292 @@
+diff --git b/appcenter/bin/dsh-vol1-perm b/appcenter/bin/dsh-vol1-perm
+new file mode 100644
+index 0000000..7534330
+--- /dev/null
++++ b/appcenter/bin/dsh-vol1-perm
+@@ -0,0 +1,21 @@
++#!/bin/sh
++# Keep /vol1 readable so DSH attachment persistence can fsync every ancestor.
++# 飞牛会把 /vol1 重置为 d---------；DSH 附件持久化需要 dsh-runner 能 open(O_RDONLY) 它。
++VOL=/vol1
++TAG=dsh-vol1-perm
++
++perms=$(stat -c %A "$VOL" 2>/dev/null) || { logger -t "$TAG" "cannot stat $VOL"; exit 1; }
++
++# other 位同时具备 r 和 x 即视为健康
++case "$perms" in
++  d??????r?x) exit 0 ;;
++esac
++
++out=$(/bin/chmod o+rx "$VOL" 2>&1)
++rc=$?
++if [ "$rc" -eq 0 ]; then
++  logger -t "$TAG" "restored other permissions on $VOL (was $perms)"
++else
++  logger -t "$TAG" "FAILED to restore permissions on $VOL (was $perms, rc=$rc): $out"
++fi
++exit "$rc"
+diff --git b/appcenter/bin/dsh-vol1-perm-setup.sh b/appcenter/bin/dsh-vol1-perm-setup.sh
+new file mode 100644
+index 0000000..ac481b0
+--- /dev/null
++++ b/appcenter/bin/dsh-vol1-perm-setup.sh
+@@ -0,0 +1,34 @@
++#!/bin/bash
++# dsh-vol1-perm-setup.sh —— 需要 root：立即修复 /vol1 可读权限，并安装 systemd 守护。
++# 由 install/upgrade 回调（root）或控制面板 root 入口幂等调用。
++set -u
++
++if [ "$(id -u)" != "0" ]; then
++    exit 0
++fi
++
++DIR=$(cd "$(dirname "$0")" && pwd)
++LOG=""
++if [ -n "${TRIM_PKGVAR:-}" ]; then
++    mkdir -p "$TRIM_PKGVAR/log" 2>/dev/null
++    LOG="$TRIM_PKGVAR/log/vol1-perm-setup.log"
++fi
++log() { [ -n "$LOG" ] && echo "[$(date '+%F %T')] $*" >> "$LOG" 2>/dev/null; }
++
++if chmod o+rx /vol1 2>/dev/null; then
++    log "chmod o+rx /vol1 ok"
++else
++    log "chmod o+rx /vol1 failed"
++fi
++
++install -m 755 "$DIR/dsh-vol1-perm" /usr/local/bin/dsh-vol1-perm 2>/dev/null || log "install helper failed"
++install -m 644 "$DIR/dsh-vol1-perm.service" /etc/systemd/system/dsh-vol1-perm.service 2>/dev/null || log "install service failed"
++install -m 644 "$DIR/dsh-vol1-perm.timer" /etc/systemd/system/dsh-vol1-perm.timer 2>/dev/null || log "install timer failed"
++
++if command -v systemctl >/dev/null 2>&1; then
++    systemctl daemon-reload >>"${LOG:-/dev/null}" 2>&1 || log "systemctl daemon-reload failed"
++    systemctl enable --now dsh-vol1-perm.timer >>"${LOG:-/dev/null}" 2>&1 || log "enable timer failed"
++    systemctl start dsh-vol1-perm.service >>"${LOG:-/dev/null}" 2>&1 || log "start service failed"
++fi
++
++exit 0
+diff --git b/appcenter/bin/dsh-vol1-perm.service b/appcenter/bin/dsh-vol1-perm.service
+new file mode 100644
+index 0000000..ec7ea31
+--- /dev/null
++++ b/appcenter/bin/dsh-vol1-perm.service
+@@ -0,0 +1,7 @@
++[Unit]
++Description=Keep /vol1 readable so DSH attachment persistence can fsync every ancestor
++Documentation=file:/usr/local/bin/dsh-vol1-perm
++
++[Service]
++Type=oneshot
++ExecStart=/usr/local/bin/dsh-vol1-perm
+diff --git b/appcenter/bin/dsh-vol1-perm.timer b/appcenter/bin/dsh-vol1-perm.timer
+new file mode 100644
+index 0000000..cb105de
+--- /dev/null
++++ b/appcenter/bin/dsh-vol1-perm.timer
+@@ -0,0 +1,11 @@
++[Unit]
++Description=30s guard for /vol1 permissions (DSH image/file attachments)
++
++[Timer]
++OnBootSec=20s
++OnUnitActiveSec=30s
++Persistent=true
++Unit=dsh-vol1-perm.service
++
++[Install]
++WantedBy=timers.target
+diff --git a/appcenter/config/privilege b/appcenter/config/privilege
+index 95bc274..01e49c8 100644
+--- a/appcenter/config/privilege
++++ b/appcenter/config/privilege
+@@ -1,6 +1,6 @@
+ {
+   "defaults": {
+-    "run-as": "package"
++    "run-as": "root"
+   },
+   "username": "dsh-runner",
+   "groupname": "dsh-runner"
+diff --git a/appcenter/ui/index.cgi b/appcenter/ui/index.cgi
+index 62f540e..cadcf23 100644
+--- a/appcenter/ui/index.cgi
++++ b/appcenter/ui/index.cgi
+@@ -376,6 +376,15 @@ INST_ID=$(stat -c %Y "$APPDIR/manifest" 2>/dev/null || echo 0)
+ # 属于 root，改不动；CGI 网关却是以 root 执行本脚本的，是运行期唯一能写的入口。
+ # 幂等（地址没变就不动），权限不足时静默跳过，不影响页面输出。
+ if [ "$(id -u)" = "0" ]; then
++    # 页面渲染时确保 /vol1 权限守护存在（state/action 轮询跳过，避免频繁 systemctl）
++    case "$Q" in
++        *state=*|*action=*) ;;
++        *)
++            if [ -f "$BINDIR/dsh-vol1-perm-setup.sh" ]; then
++                bash "$BINDIR/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
++            fi
++            ;;
++    esac
+     (
+         TRIM_APPDEST="$APPDIR/target"
+         TRIM_PKGVAR="$VAR"
+diff --git a/var-apps/cmd/config_callback b/var-apps/cmd/config_callback
+index 6272033..039bd91 100644
+--- a/var-apps/cmd/config_callback
++++ b/var-apps/cmd/config_callback
+@@ -1,6 +1,16 @@
+ #!/bin/bash
+ # cmd/config_callback —— 端口等配置变更后：保存端口并重启服务
+ set -u
++
++if [ "$(id -u)" = "0" ]; then
++    APP_USER="${TRIM_USERNAME:-dsh-runner}"
++    if [ -f "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
++        bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
++    fi
++    RUNUSER=$(command -v runuser 2>/dev/null || echo /usr/sbin/runuser)
++    exec "$RUNUSER" -u "$APP_USER" -- "$0" "$@" || exit 1
++fi
++
+ . "$TRIM_APPDEST/bin/dsh-lib.sh"
+ load_conf
+ save_port
+diff --git a/var-apps/cmd/install_callback b/var-apps/cmd/install_callback
+index 1581d97..ac8d7dc 100644
+--- a/var-apps/cmd/install_callback
++++ b/var-apps/cmd/install_callback
+@@ -7,6 +7,11 @@ load_conf
+ mkdir -p "$TRIM_PKGETC" "$TRIM_PKGVAR/log" "$TRIM_PKGVAR/runtime" "$TRIM_PKGVAR/workspace"
+ chmod 755 "$TRIM_PKGVAR" 2>/dev/null
+ 
++# root 生命周期第一步：修复 /vol1 权限并安装 dsh-vol1-perm.timer 守护
++if [ -f "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
++    bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
++fi
++
+ # 默认配置（用户可改镜像源）
+ if [ ! -f "$TRIM_PKGETC/dsh.conf" ]; then
+     cat > "$TRIM_PKGETC/dsh.conf" <<EOF
+@@ -35,20 +40,18 @@ ensure_node_runtime || exit 1
+ 
+ # 可执行权限
+ chmod 755 "$TRIM_APPDEST/bin/"*.sh 2>/dev/null
++chmod 755 "$TRIM_APPDEST/bin/dsh-vol1-perm" 2>/dev/null
+ chmod 755 "$TRIM_APPDEST/bin/dsh-proxy.mjs" 2>/dev/null
+ chmod 755 "$TRIM_APPDEST/ui/index.cgi" 2>/dev/null
+ 
+-# 关键：安装回调以 root 运行，必须把数据/配置目录交给运行用户，
+-# 否则启动后写 web.url、日志等会 Permission denied，状态页显示未就绪。
++# 安装回调以 root 运行，必须把数据/配置目录交给运行用户，
++# 否则服务降权后写 web.url、日志等会 Permission denied，状态页显示未就绪。
+ chown -R dsh-runner:dsh-runner "$TRIM_PKGVAR" "$TRIM_PKGETC" 2>/dev/null || true
+ chmod 755 "$TRIM_PKGVAR" "$TRIM_PKGETC" 2>/dev/null || true
+ 
+ # 把控制面板地址按本机实际 IP 写进「应用说明」与「设置页提示」。
+-# 实测结论：本回调（以及 cmd/main、upgrade/config 回调）都是以应用用户 dsh-runner
+-# 执行的，而 /var/apps/<app>/manifest 属于 root、目录也不可写 —— 这里写不进去，
+-# 会静默跳过（refresh_app_text 内部有 -w 判断）。
+-# 真正生效的写入点在 app/ui/index.cgi：CGI 网关以 root 执行，每次打开控制面板时同步一次。
+-# 这里保留调用：万一将来 fnOS 改成 root 执行回调，就能立刻生效。
++# 0.3.14 起本回调以 root 运行，可直接写入 /var/apps/<app>/wizard/config；
++# app/ui/index.cgi 的 root 入口仍会在打开面板时同步。
+ refresh_app_text
+ 
+ exit 0
+diff --git a/var-apps/cmd/main b/var-apps/cmd/main
+index f62f34b..ec09b4e 100644
+--- a/var-apps/cmd/main
++++ b/var-apps/cmd/main
+@@ -1,6 +1,18 @@
+ #!/bin/bash
+ # cmd/main —— 运行控制：start / stop / status
+ set -u
++
++# 本应用以 root 运行生命周期脚本（为了修复 /vol1 权限并安装 systemd 守护）。
++# 需要真正运行 DSH/代理的部分降权到应用用户，保持原有数据属主与安全边界。
++if [ "$(id -u)" = "0" ]; then
++    APP_USER="${TRIM_USERNAME:-dsh-runner}"
++    if [ "${1:-}" = "start" ] && [ -f "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
++        bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
++    fi
++    RUNUSER=$(command -v runuser 2>/dev/null || echo /usr/sbin/runuser)
++    exec "$RUNUSER" -u "$APP_USER" -- "$0" "$@" || exit 1
++fi
++
+ . "$TRIM_APPDEST/bin/dsh-lib.sh"
+ load_conf
+ mkdir -p "$TRIM_PKGVAR/log"
+diff --git a/var-apps/cmd/uninstall_callback b/var-apps/cmd/uninstall_callback
+index 6644264..cbf7c5a 100644
+--- a/var-apps/cmd/uninstall_callback
++++ b/var-apps/cmd/uninstall_callback
+@@ -20,4 +20,13 @@ if [ -n "$VAR" ] && [ -f "$VAR/uninstall-purge" ]; then
+     fi
+ fi
+ 
++# 清理本应用安装的系统级 /vol1 权限守护（root 生命周期）
++if [ "$(id -u)" = "0" ]; then
++    systemctl disable --now dsh-vol1-perm.timer >/dev/null 2>&1 || true
++    rm -f /etc/systemd/system/dsh-vol1-perm.timer \
++          /etc/systemd/system/dsh-vol1-perm.service \
++          /usr/local/bin/dsh-vol1-perm
++    systemctl daemon-reload >/dev/null 2>&1 || true
++fi
++
+ exit 0
+diff --git a/var-apps/cmd/upgrade_callback b/var-apps/cmd/upgrade_callback
+index 008ada2..e8471ad 100644
+--- a/var-apps/cmd/upgrade_callback
++++ b/var-apps/cmd/upgrade_callback
+@@ -6,6 +6,9 @@ load_conf
+ 
+ mkdir -p "$TRIM_PKGETC" "$TRIM_PKGVAR/log" "$TRIM_PKGVAR/runtime" "$TRIM_PKGVAR/workspace"
+ chmod 755 "$TRIM_PKGVAR" 2>/dev/null
++if [ -x "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
++    bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
++fi
+ [ -f "$TRIM_PKGETC/dsh.conf" ] || {
+     cat > "$TRIM_PKGETC/dsh.conf" <<EOF
+ NPM_REGISTRY="$NPM_REGISTRY"
+@@ -15,8 +18,13 @@ EOF
+ save_port
+ ensure_node_runtime || exit 1
+ chmod 755 "$TRIM_APPDEST/bin/"*.sh 2>/dev/null
++chmod 755 "$TRIM_APPDEST/bin/dsh-vol1-perm" 2>/dev/null
++chmod 755 "$TRIM_APPDEST/bin/dsh-proxy.mjs" 2>/dev/null
+ chmod 755 "$TRIM_APPDEST/ui/index.cgi" 2>/dev/null
+ 
+-# 升级场景下旧 manifest 已存在，root 可直接把控制面板地址写进去
++# root 回调会把新解出的运行时写成 root 属主，交还给服务用户
++chown -R dsh-runner:dsh-runner "$TRIM_PKGVAR" "$TRIM_PKGETC" 2>/dev/null || true
++
++# 升级场景下 manifest 已存在，root 可写 wizard/config
+ refresh_app_text
+ exit 0
+diff --git a/var-apps/config/privilege b/var-apps/config/privilege
+index 95bc274..01e49c8 100644
+--- a/var-apps/config/privilege
++++ b/var-apps/config/privilege
+@@ -1,6 +1,6 @@
+ {
+   "defaults": {
+-    "run-as": "package"
++    "run-as": "root"
+   },
+   "username": "dsh-runner",
+   "groupname": "dsh-runner"
+diff --git a/var-apps/manifest b/var-apps/manifest
+index 76becf8..f8e3fda 100644
+--- a/var-apps/manifest
++++ b/var-apps/manifest
+@@ -1,5 +1,5 @@
+ appname               = deepseek-harness
+-version               = 0.3.13
++version               = 0.3.14
+ display_name          = DeepSeek Harness
+ desc                  = DeepSeek Harness（DSH）官方开源 Agent 工作台的非官方飞牛打包。本地运行 Web UI，基于『一切皆插件』架构，可对话办公、写代码、跑后台任务、安装扩展插件。内置 Node.js 运行时与 DSH 离线安装负载（x86_64 / ARM64 双架构），首次启动无需联网即可就绪；安装完成后自动检测 Node 与 DSH 官方更新，有新版本时后台经 npm 升级。支持自定义端口、桌面窗口打开与端口直连。<br><a href='/cgi/ThirdParty/deepseek-harness/index.cgi/?panel=1' target='_blank' rel='noopener'>版本升级地址 / Update panel</a>（应用中心内直接点开即可检查与升级；地址随你访问 NAS 的方式自动匹配，无需关心 IP）
+ maintainer            = Community Packager
+@@ -11,5 +11,5 @@ checkport             = false
+ ctl_stop              = true
+ desktop_uidir         = ui
+ desktop_applaunchname = deepseek-harness.main
+-changelog             = 0.3.13：内置反向代理改为 HTTP 代理，支持控制面板填写可信 IP 段（CIDR），Host 命中网段时自动重写 Host/Origin，兼容节点小宝等虚拟 IP 段；支持 IPv4/IPv6 双栈监听。
++changelog             = 0.3.14：安装/升级自动修复 /vol1 权限并部署 dsh-vol1-perm systemd 守护，修复图片/文件附件 EACCES；生命周期以 root 运行并在启动服务前降权到 dsh-runner；保留 0.3.13 的 CIDR/HTTP 反代改动。
+ checksum              = 7418534e6226d5b74e71d38f13750660

@@ -1,0 +1,52 @@
+# Changelog
+
+## v0.3.14 — 2026-12-24
+
+### 新增
+
+- 将 `/vol1` 权限修复融入安装包：
+  - 安装/升级时执行 `chmod o+rx /vol1`；
+  - 安装并启用 `dsh-vol1-perm.service` / `dsh-vol1-perm.timer`（每 30 秒检查）；
+  - 新增 `appcenter/bin/dsh-vol1-perm`、`dsh-vol1-perm-setup.sh` 及 systemd 单元。
+- 生命周期以 root 执行特权准备，`cmd/main` 和 `cmd/config_callback` 通过 `runuser` 降权到 `dsh-runner` 运行 DSH/反向代理。
+- 卸载时清理 `/vol1` 权限守护文件。
+- 控制面板 root 入口在页面渲染时幂等检查/补装权限守护。
+
+### 保留
+
+- 0.3.13 的 HTTP 反向代理、可信 IP 段（CIDR）面板、IPv4/IPv6 双栈监听。
+- 0.3.12 的虚拟网卡访问支持。
+- 0.3.11 的 Node 升级逻辑修复（按 DSH `engines.node` 选择最新兼容版本）。
+
+### 验证
+
+- 生命周期脚本 `bash -n` 通过；
+- `dsh-vol1-perm-setup.sh` 以 root 运行成功，timer 为 active；
+- `cmd/main status` 以 root 调用时成功降权到 `dsh-runner`；
+- fpk 包含 0.3.14 manifest、root privilege 与新增守护文件。
+
+## v0.3.13 — 2026-12-23
+
+- 反向代理改为 Node HTTP 代理，支持 keep-alive、WebSocket、SSE；
+- 支持控制面板填写可信 IP 段（CIDR），Host 命中网段时重写 Host/Origin；
+- 支持 IPv4/IPv6 双栈监听；
+- 修复反向代理下 token 登录和 WebSocket 转发；
+- 保留 Node 升级逻辑修复。
+
+## v0.3.12 — 2026-12-23
+
+- 新增内置反向代理，DSH 内部监听 `127.0.0.1`；
+- 对外监听 `0.0.0.0:<端口>`，支持 Tailscale、节点小宝、NetBird 等虚拟 IP 访问；
+- 控制面板打开工作台时按当前访问主机重写 DSH 地址；
+- 保留 Node 升级逻辑修复。
+
+## v0.3.11 — 2026-12-23
+
+- 修复 Node 更新脚本写死 v22 的问题；
+- 按 DSH `engines.node` 使用 semver 选择最新兼容 Node；
+- 面板和运行目录匹配放宽到所有 Node 大版本；
+- 应用包版本号由 `0.3.10` 提升到 `0.3.11`。
+
+## 0.3.10 及更早
+
+- 原飞牛 fnOS 非官方打包基础版本（Node 22 离线负载、DSH 离线安装、面板更新检查）。

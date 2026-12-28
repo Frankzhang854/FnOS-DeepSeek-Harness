@@ -1,0 +1,22 @@
+#!/bin/bash
+# cmd/upgrade_callback —— 升级后（幂等；DSH 更新由下次启动时的后台任务完成）
+set -u
+. "$TRIM_APPDEST/bin/dsh-lib.sh"
+load_conf
+
+mkdir -p "$TRIM_PKGETC" "$TRIM_PKGVAR/log" "$TRIM_PKGVAR/runtime" "$TRIM_PKGVAR/workspace"
+chmod 755 "$TRIM_PKGVAR" 2>/dev/null
+[ -f "$TRIM_PKGETC/dsh.conf" ] || {
+    cat > "$TRIM_PKGETC/dsh.conf" <<EOF
+NPM_REGISTRY="$NPM_REGISTRY"
+NODE_MIRROR="$NODE_MIRROR"
+EOF
+}
+save_port
+ensure_node_runtime || exit 1
+chmod 755 "$TRIM_APPDEST/bin/"*.sh 2>/dev/null
+chmod 755 "$TRIM_APPDEST/ui/index.cgi" 2>/dev/null
+
+# 升级场景下旧 manifest 已存在，root 可直接把控制面板地址写进去
+refresh_app_text
+exit 0
