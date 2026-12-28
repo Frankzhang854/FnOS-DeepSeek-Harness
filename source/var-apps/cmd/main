@@ -19,19 +19,19 @@ mkdir -p "$TRIM_PKGVAR/log"
 
 case "$1" in
   start)
-    # /vol1 可读性自检 —— DSH 附件持久化要把 DSH_HOME 的所有祖先目录 open(O_RDONLY)+fsync
-    # 直到文件系统根；/vol1 默认 d---------，dsh-runner 读不开 → 图片/文件附件一律 EACCES。
-    # ⚠️ 本应用按 config/privilege(run-as=package) 以 dsh-runner 运行，**无权**自行 chmod
-    #    /vol1（属主 root，chmod → EPERM）。真正的修复由 root cron 的 dsh-vol1-perm 兜底
-    #    （每分钟幂等检查）；这里只做显式告警，绝不再把失败吞掉。
-    _vol1_mode=$(stat -c %a /vol1 2>/dev/null)
-    if [ -n "$_vol1_mode" ] && [ $(( (0$_vol1_mode & 7) & 5 )) -ne 5 ]; then
-        echo "[$(date -Is)] ERROR: /vol1 mode=$_vol1_mode —— dsh-runner 无法 open 该目录，" \
-             "图片/文件附件将全部失败。请以 root 执行: chmod o+rx /vol1" \
-             >> "$TRIM_PKGVAR/log/dsh-attach-perm.log"
-        echo "警告: /vol1 权限不足（mode=$_vol1_mode），附件功能不可用；请以 root 执行 chmod o+rx /vol1" >&2
-    fi
-    unset _vol1_mode
+    # DSH 附件持久化会把 DSH_HOME 的所有祖先目录 open(O_RDONLY)+fsync，直到文件系统根。
+    # DSH_HOME 可能位于 /vol1、/vol2……，这里检查实际 DSH_HOME 的每个祖先目录是否可读。
+    _home_ancestor="$TRIM_PKGVAR/dsh-home"
+    while [ -n "$_home_ancestor" ] && [ "$_home_ancestor" != "/" ]; do
+        _anc_mode=$(stat -c %a "$_home_ancestor" 2>/dev/null)
+        if [ -n "$_anc_mode" ] && [ $(( (0$_anc_mode & 7) & 5 )) -ne 5 ]; then
+            echo "[$(date -Is)] ERROR: $_home_ancestor mode=$_anc_mode —— dsh-runner 无法 open 该目录，" \
+                 "图片/文件附件将全部失败。请以 root 执行: chmod o+rx $_home_ancestor" \
+                 >> "$TRIM_PKGVAR/log/dsh-attach-perm.log"
+        fi
+        _home_ancestor=$(dirname "$_home_ancestor")
+    done
+    unset _home_ancestor _anc_mode
     # 0. 按当前 IP 刷新「应用说明 / 设置页」里的控制面板地址（DHCP 换 IP 也能跟上）
     refresh_app_text
     # 安装回调执行时应用中心的 manifest 可能还没落到 /var/apps/<app>/，

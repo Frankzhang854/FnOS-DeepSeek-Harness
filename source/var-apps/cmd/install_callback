@@ -7,7 +7,7 @@ load_conf
 mkdir -p "$TRIM_PKGETC" "$TRIM_PKGVAR/log" "$TRIM_PKGVAR/runtime" "$TRIM_PKGVAR/workspace"
 chmod 755 "$TRIM_PKGVAR" 2>/dev/null
 
-# root 生命周期第一步：修复 /vol1 权限并安装 dsh-vol1-perm.timer 守护
+# root 生命周期第一步：修复 DSH_HOME 所在卷根权限并安装 dsh-vol1-perm.timer 守护
 if [ -f "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
     bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
 fi

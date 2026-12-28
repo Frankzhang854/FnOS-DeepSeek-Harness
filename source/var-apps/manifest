@@ -1,5 +1,5 @@
 appname               = deepseek-harness
-version               = 0.3.14
+version               = 0.3.15
 display_name          = DeepSeek Harness
 desc                  = DeepSeek Harness（DSH）官方开源 Agent 工作台的非官方飞牛打包。本地运行 Web UI，基于『一切皆插件』架构，可对话办公、写代码、跑后台任务、安装扩展插件。内置 Node.js 运行时与 DSH 离线安装负载（x86_64 / ARM64 双架构），首次启动无需联网即可就绪；安装完成后自动检测 Node 与 DSH 官方更新，有新版本时后台经 npm 升级。支持自定义端口、桌面窗口打开与端口直连。<br><a href='/cgi/ThirdParty/deepseek-harness/index.cgi/?panel=1' target='_blank' rel='noopener'>版本升级地址 / Update panel</a>（应用中心内直接点开即可检查与升级；地址随你访问 NAS 的方式自动匹配，无需关心 IP）
 maintainer            = Community Packager
@@ -11,5 +11,5 @@ checkport             = false
 ctl_stop              = true
 desktop_uidir         = ui
 desktop_applaunchname = deepseek-harness.main
-changelog             = 0.3.14：安装/升级自动修复 /vol1 权限并部署 dsh-vol1-perm systemd 守护，修复图片/文件附件 EACCES；生命周期以 root 运行并在启动服务前降权到 dsh-runner；保留 0.3.13 的 CIDR/HTTP 反代改动。
+changelog             = 0.3.15：权限守护从固定 /vol1 扩展为自动发现所有 /vol<N> 卷根（DSH_HOME 在 /vol2 等同样生效），修复卷根被重置为 d--------- 导致上传失败；保留 0.3.14 的全部修复。
 checksum              = 7418534e6226d5b74e71d38f13750660

@@ -1,6 +1,18 @@
 #!/bin/bash
 # cmd/main —— 运行控制：start / stop / status
 set -u
+
+# 本应用以 root 运行生命周期脚本（为了修复 /vol1 权限并安装 systemd 守护）。
+# 需要真正运行 DSH/代理的部分降权到应用用户，保持原有数据属主与安全边界。
+if [ "$(id -u)" = "0" ]; then
+    APP_USER="${TRIM_USERNAME:-dsh-runner}"
+    if [ "${1:-}" = "start" ] && [ -f "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
+        bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
+    fi
+    RUNUSER=$(command -v runuser 2>/dev/null || echo /usr/sbin/runuser)
+    exec "$RUNUSER" -u "$APP_USER" -- "$0" "$@" || exit 1
+fi
+
 . "$TRIM_APPDEST/bin/dsh-lib.sh"
 load_conf
 mkdir -p "$TRIM_PKGVAR/log"

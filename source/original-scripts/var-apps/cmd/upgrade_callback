@@ -6,6 +6,9 @@ load_conf
 
 mkdir -p "$TRIM_PKGETC" "$TRIM_PKGVAR/log" "$TRIM_PKGVAR/runtime" "$TRIM_PKGVAR/workspace"
 chmod 755 "$TRIM_PKGVAR" 2>/dev/null
+if [ -x "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
+    bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
+fi
 [ -f "$TRIM_PKGETC/dsh.conf" ] || {
     cat > "$TRIM_PKGETC/dsh.conf" <<EOF
 NPM_REGISTRY="$NPM_REGISTRY"
@@ -15,8 +18,13 @@ EOF
 save_port
 ensure_node_runtime || exit 1
 chmod 755 "$TRIM_APPDEST/bin/"*.sh 2>/dev/null
+chmod 755 "$TRIM_APPDEST/bin/dsh-vol1-perm" 2>/dev/null
+chmod 755 "$TRIM_APPDEST/bin/dsh-proxy.mjs" 2>/dev/null
 chmod 755 "$TRIM_APPDEST/ui/index.cgi" 2>/dev/null
 
-# 升级场景下旧 manifest 已存在，root 可直接把控制面板地址写进去
+# root 回调会把新解出的运行时写成 root 属主，交还给服务用户
+chown -R dsh-runner:dsh-runner "$TRIM_PKGVAR" "$TRIM_PKGETC" 2>/dev/null || true
+
+# 升级场景下 manifest 已存在，root 可写 wizard/config
 refresh_app_text
 exit 0

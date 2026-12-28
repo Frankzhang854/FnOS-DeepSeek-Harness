@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.3.15 — 2026-12-28
+
+### 修复
+
+- 权限守护不再写死 `/vol1`，自动发现所有 `/vol<N>` 卷根（`/vol1`、`/vol2`、`/vol00` 等）。
+- 当 `DSH_HOME` 位于其他卷（如 `/vol2`）且飞牛把卷根重置为 `d---------` 时，也能自动 `chmod o+rx` 修复，解决图片/文件附件 `EACCES: permission denied, open '/vol2'` 上传失败。
+- 启动自检检查实际 `DSH_HOME` 的每个祖先目录，而不是只检查 `/vol1`。
+- `dsh-vol1-perm-setup.sh` 写入 `/etc/dsh-vol1-perm.volumes`，列出发现的所有卷根；卸载时一并清理。
+
+### 保留
+
+- 0.3.14 的 root 生命周期与 `runuser` 降权运行 DSH/反向代理。
+- 0.3.13 的 HTTP 反向代理、可信 IP 段（CIDR）面板、IPv4/IPv6 双栈监听。
+- 0.3.12 的虚拟网卡访问支持。
+- 0.3.11 的 Node 升级逻辑修复。
+
+### 验证
+
+- 生命周期脚本 `bash -n`、helper `sh -n` 通过；
+- 在 fnOS 设备上以 root 运行 setup 脚本成功，timer 为 active；
+- 生成的 fpk 包含 0.3.15 manifest、新 helper 与 systemd 单元。
+
 ## v0.3.14 — 2026-12-24
 
 ### 新增

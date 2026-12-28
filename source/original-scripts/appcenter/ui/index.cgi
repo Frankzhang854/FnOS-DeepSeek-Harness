@@ -376,6 +376,15 @@ INST_ID=$(stat -c %Y "$APPDIR/manifest" 2>/dev/null || echo 0)
 # 属于 root，改不动；CGI 网关却是以 root 执行本脚本的，是运行期唯一能写的入口。
 # 幂等（地址没变就不动），权限不足时静默跳过，不影响页面输出。
 if [ "$(id -u)" = "0" ]; then
+    # 页面渲染时确保 /vol1 权限守护存在（state/action 轮询跳过，避免频繁 systemctl）
+    case "$Q" in
+        *state=*|*action=*) ;;
+        *)
+            if [ -f "$BINDIR/dsh-vol1-perm-setup.sh" ]; then
+                bash "$BINDIR/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
+            fi
+            ;;
+    esac
     (
         TRIM_APPDEST="$APPDIR/target"
         TRIM_PKGVAR="$VAR"

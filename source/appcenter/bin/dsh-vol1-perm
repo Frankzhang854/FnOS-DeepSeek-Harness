@@ -1,21 +1,100 @@
 #!/bin/sh
-# Keep /vol1 readable so DSH attachment persistence can fsync every ancestor.
-# 飞牛会把 /vol1 重置为 d---------；DSH 附件持久化需要 dsh-runner 能 open(O_RDONLY) 它。
-VOL=/vol1
+# Keep the volume roots of DSH_HOME and their ancestors readable/openable, so
+# DSH attachment persistence can fsync every ancestor directory up to the
+# filesystem root.  fnOS may reset a volume root (e.g. /vol1, /vol2, ...) to
+# d---------; dsh-runner then cannot open(O_RDONLY) it and image/file uploads
+# fail with EACCES.
+#
+# Roots come from (in order): DSH_PERM_ROOTS (space/colon separated), the
+# defaults file /etc/default/dsh-vol1-perm, the volumes file written by the
+# app installer, or auto-detection of all /vol<number> roots.
+VOLUMES_FILE=/etc/dsh-vol1-perm.volumes
+DEFAULTS_FILE=/etc/default/dsh-vol1-perm
 TAG=dsh-vol1-perm
 
-perms=$(stat -c %A "$VOL" 2>/dev/null) || { logger -t "$TAG" "cannot stat $VOL"; exit 1; }
+log() { logger -t "$TAG" "$*" 2>/dev/null || true; }
 
-# other 位同时具备 r 和 x 即视为健康
-case "$perms" in
-  d??????r?x) exit 0 ;;
-esac
+# A directory is OK when the "other" permission bits include r and x; that is
+# what dsh-runner (not owner/group) needs to open(O_RDONLY) + fsync it.
+path_ok() {
+    perms=$(stat -c %A "$1" 2>/dev/null) || return 1
+    case "$perms" in
+      d??????r?x) return 0 ;;
+      *) return 1 ;;
+    esac
+}
 
-out=$(/bin/chmod o+rx "$VOL" 2>&1)
-rc=$?
-if [ "$rc" -eq 0 ]; then
-  logger -t "$TAG" "restored other permissions on $VOL (was $perms)"
-else
-  logger -t "$TAG" "FAILED to restore permissions on $VOL (was $perms, rc=$rc): $out"
+fix_path() {
+    p=$1
+    [ -n "$p" ] || return 0
+    [ -d "$p" ] || return 0
+    if path_ok "$p"; then
+        return 0
+    fi
+    out=$(/bin/chmod o+rx "$p" 2>&1) || true
+    if path_ok "$p"; then
+        log "restored other permissions on $p"
+    else
+        log "FAILED to restore permissions on $p: $out"
+    fi
+}
+
+# Walk from the given directory up to "/" (DSH fsyncs every ancestor).
+fix_chain() {
+    p=$1
+    while [ -n "$p" ]; do
+        fix_path "$p"
+        [ "$p" = "/" ] && break
+        np=$(dirname "$p")
+        [ "$np" = "$p" ] && break
+        p=$np
+    done
+}
+
+# Volume roots: directories like /vol1, /vol2, /vol00 that hold app data.
+# A DSH_HOME such as /vol2/@appdata/deepseek-harness/dsh-home is covered by
+# its volume root /vol2.
+detect_roots() {
+    found=""
+    if [ -r "$VOLUMES_FILE" ]; then
+        found=$(tr -s ' ,:' '   ' < "$VOLUMES_FILE" 2>/dev/null)
+    fi
+    if [ -z "$found" ]; then
+        found=$(ls -d /vol[0-9]* 2>/dev/null | tr '\n' ' ')
+    fi
+    [ -n "$found" ] || found="/vol1"
+    echo "$found"
+}
+
+if [ -r "$DEFAULTS_FILE" ]; then
+    # shellcheck disable=SC1090
+    . "$DEFAULTS_FILE"
 fi
-exit "$rc"
+ROOTS="${DSH_PERM_ROOTS:-}"
+[ -n "$ROOTS" ] || ROOTS=$(detect_roots)
+
+# Also pick up DSH_HOME locations passed by the unit (-e DSH_HOME_DIRS...).
+if [ -n "${DSH_HOME_DIRS:-}" ]; then
+    ROOTS="$ROOTS $DSH_HOME_DIRS"
+fi
+
+saved_ifs=$IFS
+IFS=' ,:'
+for r in $ROOTS; do
+    r=$(printf '%s' "$r" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    [ -n "$r" ] || continue
+    case "$r" in
+      /vol[0-9]*) ;;
+      *) continue ;;
+    esac
+    [ -d "$r" ] || continue
+    fix_chain "$r"
+done
+IFS=$saved_ifs
+
+# Always make sure /vol1 is covered for older installs that only used /vol1.
+if [ -d /vol1 ]; then
+    fix_chain /vol1
+fi
+
+exit 0

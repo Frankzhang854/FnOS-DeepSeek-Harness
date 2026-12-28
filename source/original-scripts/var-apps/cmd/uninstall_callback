@@ -20,4 +20,13 @@ if [ -n "$VAR" ] && [ -f "$VAR/uninstall-purge" ]; then
     fi
 fi
 
+# 清理本应用安装的系统级 /vol1 权限守护（root 生命周期）
+if [ "$(id -u)" = "0" ]; then
+    systemctl disable --now dsh-vol1-perm.timer >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/dsh-vol1-perm.timer \
+          /etc/systemd/system/dsh-vol1-perm.service \
+          /usr/local/bin/dsh-vol1-perm
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
 exit 0

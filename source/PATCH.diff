@@ -1,285 +1,279 @@
-diff --git b/appcenter/bin/dsh-vol1-perm b/appcenter/bin/dsh-vol1-perm
-new file mode 100644
-index 0000000..7534330
---- /dev/null
+diff --git a/appcenter/bin/dsh-vol1-perm b/appcenter/bin/dsh-vol1-perm
+index 7534330..cc66949 100644
+--- a/appcenter/bin/dsh-vol1-perm
 +++ b/appcenter/bin/dsh-vol1-perm
-@@ -0,0 +1,21 @@
-+#!/bin/sh
-+# Keep /vol1 readable so DSH attachment persistence can fsync every ancestor.
-+# 飞牛会把 /vol1 重置为 d---------；DSH 附件持久化需要 dsh-runner 能 open(O_RDONLY) 它。
-+VOL=/vol1
-+TAG=dsh-vol1-perm
+@@ -1,21 +1,100 @@
+ #!/bin/sh
+-# Keep /vol1 readable so DSH attachment persistence can fsync every ancestor.
+-# 飞牛会把 /vol1 重置为 d---------；DSH 附件持久化需要 dsh-runner 能 open(O_RDONLY) 它。
+-VOL=/vol1
++# Keep the volume roots of DSH_HOME and their ancestors readable/openable, so
++# DSH attachment persistence can fsync every ancestor directory up to the
++# filesystem root.  fnOS may reset a volume root (e.g. /vol1, /vol2, ...) to
++# d---------; dsh-runner then cannot open(O_RDONLY) it and image/file uploads
++# fail with EACCES.
++#
++# Roots come from (in order): DSH_PERM_ROOTS (space/colon separated), the
++# defaults file /etc/default/dsh-vol1-perm, the volumes file written by the
++# app installer, or auto-detection of all /vol<number> roots.
++VOLUMES_FILE=/etc/dsh-vol1-perm.volumes
++DEFAULTS_FILE=/etc/default/dsh-vol1-perm
+ TAG=dsh-vol1-perm
+ 
+-perms=$(stat -c %A "$VOL" 2>/dev/null) || { logger -t "$TAG" "cannot stat $VOL"; exit 1; }
++log() { logger -t "$TAG" "$*" 2>/dev/null || true; }
+ 
+-# other 位同时具备 r 和 x 即视为健康
+-case "$perms" in
+-  d??????r?x) exit 0 ;;
+-esac
++# A directory is OK when the "other" permission bits include r and x; that is
++# what dsh-runner (not owner/group) needs to open(O_RDONLY) + fsync it.
++path_ok() {
++    perms=$(stat -c %A "$1" 2>/dev/null) || return 1
++    case "$perms" in
++      d??????r?x) return 0 ;;
++      *) return 1 ;;
++    esac
++}
+ 
+-out=$(/bin/chmod o+rx "$VOL" 2>&1)
+-rc=$?
+-if [ "$rc" -eq 0 ]; then
+-  logger -t "$TAG" "restored other permissions on $VOL (was $perms)"
+-else
+-  logger -t "$TAG" "FAILED to restore permissions on $VOL (was $perms, rc=$rc): $out"
++fix_path() {
++    p=$1
++    [ -n "$p" ] || return 0
++    [ -d "$p" ] || return 0
++    if path_ok "$p"; then
++        return 0
++    fi
++    out=$(/bin/chmod o+rx "$p" 2>&1) || true
++    if path_ok "$p"; then
++        log "restored other permissions on $p"
++    else
++        log "FAILED to restore permissions on $p: $out"
++    fi
++}
 +
-+perms=$(stat -c %A "$VOL" 2>/dev/null) || { logger -t "$TAG" "cannot stat $VOL"; exit 1; }
++# Walk from the given directory up to "/" (DSH fsyncs every ancestor).
++fix_chain() {
++    p=$1
++    while [ -n "$p" ]; do
++        fix_path "$p"
++        [ "$p" = "/" ] && break
++        np=$(dirname "$p")
++        [ "$np" = "$p" ] && break
++        p=$np
++    done
++}
 +
-+# other 位同时具备 r 和 x 即视为健康
-+case "$perms" in
-+  d??????r?x) exit 0 ;;
-+esac
++# Volume roots: directories like /vol1, /vol2, /vol00 that hold app data.
++# A DSH_HOME such as /vol2/@appdata/deepseek-harness/dsh-home is covered by
++# its volume root /vol2.
++detect_roots() {
++    found=""
++    if [ -r "$VOLUMES_FILE" ]; then
++        found=$(tr -s ' ,:' '   ' < "$VOLUMES_FILE" 2>/dev/null)
++    fi
++    if [ -z "$found" ]; then
++        found=$(ls -d /vol[0-9]* 2>/dev/null | tr '\n' ' ')
++    fi
++    [ -n "$found" ] || found="/vol1"
++    echo "$found"
++}
 +
-+out=$(/bin/chmod o+rx "$VOL" 2>&1)
-+rc=$?
-+if [ "$rc" -eq 0 ]; then
-+  logger -t "$TAG" "restored other permissions on $VOL (was $perms)"
-+else
-+  logger -t "$TAG" "FAILED to restore permissions on $VOL (was $perms, rc=$rc): $out"
++if [ -r "$DEFAULTS_FILE" ]; then
++    # shellcheck disable=SC1090
++    . "$DEFAULTS_FILE"
 +fi
-+exit "$rc"
-diff --git b/appcenter/bin/dsh-vol1-perm-setup.sh b/appcenter/bin/dsh-vol1-perm-setup.sh
-new file mode 100644
-index 0000000..ac481b0
---- /dev/null
-+++ b/appcenter/bin/dsh-vol1-perm-setup.sh
-@@ -0,0 +1,34 @@
-+#!/bin/bash
-+# dsh-vol1-perm-setup.sh —— 需要 root：立即修复 /vol1 可读权限，并安装 systemd 守护。
-+# 由 install/upgrade 回调（root）或控制面板 root 入口幂等调用。
-+set -u
++ROOTS="${DSH_PERM_ROOTS:-}"
++[ -n "$ROOTS" ] || ROOTS=$(detect_roots)
 +
-+if [ "$(id -u)" != "0" ]; then
-+    exit 0
-+fi
++# Also pick up DSH_HOME locations passed by the unit (-e DSH_HOME_DIRS...).
++if [ -n "${DSH_HOME_DIRS:-}" ]; then
++    ROOTS="$ROOTS $DSH_HOME_DIRS"
+ fi
+-exit "$rc"
 +
-+DIR=$(cd "$(dirname "$0")" && pwd)
-+LOG=""
-+if [ -n "${TRIM_PKGVAR:-}" ]; then
-+    mkdir -p "$TRIM_PKGVAR/log" 2>/dev/null
-+    LOG="$TRIM_PKGVAR/log/vol1-perm-setup.log"
-+fi
-+log() { [ -n "$LOG" ] && echo "[$(date '+%F %T')] $*" >> "$LOG" 2>/dev/null; }
++saved_ifs=$IFS
++IFS=' ,:'
++for r in $ROOTS; do
++    r=$(printf '%s' "$r" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
++    [ -n "$r" ] || continue
++    case "$r" in
++      /vol[0-9]*) ;;
++      *) continue ;;
++    esac
++    [ -d "$r" ] || continue
++    fix_chain "$r"
++done
++IFS=$saved_ifs
 +
-+if chmod o+rx /vol1 2>/dev/null; then
-+    log "chmod o+rx /vol1 ok"
-+else
-+    log "chmod o+rx /vol1 failed"
-+fi
-+
-+install -m 755 "$DIR/dsh-vol1-perm" /usr/local/bin/dsh-vol1-perm 2>/dev/null || log "install helper failed"
-+install -m 644 "$DIR/dsh-vol1-perm.service" /etc/systemd/system/dsh-vol1-perm.service 2>/dev/null || log "install service failed"
-+install -m 644 "$DIR/dsh-vol1-perm.timer" /etc/systemd/system/dsh-vol1-perm.timer 2>/dev/null || log "install timer failed"
-+
-+if command -v systemctl >/dev/null 2>&1; then
-+    systemctl daemon-reload >>"${LOG:-/dev/null}" 2>&1 || log "systemctl daemon-reload failed"
-+    systemctl enable --now dsh-vol1-perm.timer >>"${LOG:-/dev/null}" 2>&1 || log "enable timer failed"
-+    systemctl start dsh-vol1-perm.service >>"${LOG:-/dev/null}" 2>&1 || log "start service failed"
++# Always make sure /vol1 is covered for older installs that only used /vol1.
++if [ -d /vol1 ]; then
++    fix_chain /vol1
 +fi
 +
 +exit 0
-diff --git b/appcenter/bin/dsh-vol1-perm.service b/appcenter/bin/dsh-vol1-perm.service
-new file mode 100644
-index 0000000..ec7ea31
---- /dev/null
-+++ b/appcenter/bin/dsh-vol1-perm.service
-@@ -0,0 +1,7 @@
-+[Unit]
-+Description=Keep /vol1 readable so DSH attachment persistence can fsync every ancestor
-+Documentation=file:/usr/local/bin/dsh-vol1-perm
-+
-+[Service]
-+Type=oneshot
-+ExecStart=/usr/local/bin/dsh-vol1-perm
-diff --git b/appcenter/bin/dsh-vol1-perm.timer b/appcenter/bin/dsh-vol1-perm.timer
-new file mode 100644
-index 0000000..cb105de
---- /dev/null
-+++ b/appcenter/bin/dsh-vol1-perm.timer
-@@ -0,0 +1,11 @@
-+[Unit]
-+Description=30s guard for /vol1 permissions (DSH image/file attachments)
-+
-+[Timer]
-+OnBootSec=20s
-+OnUnitActiveSec=30s
-+Persistent=true
-+Unit=dsh-vol1-perm.service
-+
-+[Install]
-+WantedBy=timers.target
-diff --git a/appcenter/config/privilege b/appcenter/config/privilege
-index 95bc274..01e49c8 100644
---- a/appcenter/config/privilege
-+++ b/appcenter/config/privilege
+diff --git a/appcenter/bin/dsh-vol1-perm-setup.sh b/appcenter/bin/dsh-vol1-perm-setup.sh
+index ac481b0..a43be9d 100644
+--- a/appcenter/bin/dsh-vol1-perm-setup.sh
++++ b/appcenter/bin/dsh-vol1-perm-setup.sh
 @@ -1,6 +1,6 @@
- {
-   "defaults": {
--    "run-as": "package"
-+    "run-as": "root"
-   },
-   "username": "dsh-runner",
-   "groupname": "dsh-runner"
-diff --git a/appcenter/ui/index.cgi b/appcenter/ui/index.cgi
-index 62f540e..cadcf23 100644
---- a/appcenter/ui/index.cgi
-+++ b/appcenter/ui/index.cgi
-@@ -376,6 +376,15 @@ INST_ID=$(stat -c %Y "$APPDIR/manifest" 2>/dev/null || echo 0)
- # 属于 root，改不动；CGI 网关却是以 root 执行本脚本的，是运行期唯一能写的入口。
- # 幂等（地址没变就不动），权限不足时静默跳过，不影响页面输出。
- if [ "$(id -u)" = "0" ]; then
-+    # 页面渲染时确保 /vol1 权限守护存在（state/action 轮询跳过，避免频繁 systemctl）
-+    case "$Q" in
-+        *state=*|*action=*) ;;
-+        *)
-+            if [ -f "$BINDIR/dsh-vol1-perm-setup.sh" ]; then
-+                bash "$BINDIR/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
-+            fi
-+            ;;
-+    esac
-     (
-         TRIM_APPDEST="$APPDIR/target"
-         TRIM_PKGVAR="$VAR"
-diff --git a/var-apps/cmd/config_callback b/var-apps/cmd/config_callback
-index 6272033..039bd91 100644
---- a/var-apps/cmd/config_callback
-+++ b/var-apps/cmd/config_callback
-@@ -1,6 +1,16 @@
  #!/bin/bash
- # cmd/config_callback —— 端口等配置变更后：保存端口并重启服务
+-# dsh-vol1-perm-setup.sh —— 需要 root：立即修复 /vol1 可读权限，并安装 systemd 守护。
+-# 由 install/upgrade 回调（root）或控制面板 root 入口幂等调用。
++# dsh-vol1-perm-setup.sh —— 需要 root：修复 DSH_HOME 所在卷根及祖先目录权限，并安装 systemd 守护。
++# DSH_HOME 可能在 /vol1、/vol2……，这里不写死卷名。
  set -u
+ 
+ if [ "$(id -u)" != "0" ]; then
+@@ -15,12 +15,49 @@ if [ -n "${TRIM_PKGVAR:-}" ]; then
+ fi
+ log() { [ -n "$LOG" ] && echo "[$(date '+%F %T')] $*" >> "$LOG" 2>/dev/null; }
+ 
+-if chmod o+rx /vol1 2>/dev/null; then
+-    log "chmod o+rx /vol1 ok"
+-else
+-    log "chmod o+rx /vol1 failed"
++# Collect DSH_HOME locations: current app data dir plus any existing
++# dsh-home directories under /vol<number>/@appdata/deepseek-harness.
++ROOTS=""
++for r in "${TRIM_PKGVAR:-}" /vol[0-9]*/@appdata/deepseek-harness; do
++    [ -n "$r" ] || continue
++    case "$r" in
++      /vol[0-9]*|/vol[0-9]*/*) [ -d "$r" ] || continue; ROOTS="$ROOTS $r" ;;
++    esac
++done
++# Normalize to unique volume roots (/vol1, /vol2, ...).
++VOLS=""
++for r in $ROOTS; do
++    vol=$(printf '%s' "$r" | sed -n 's#^\(/vol[0-9][0-9]*\).*#\1#p')
++    [ -n "$vol" ] || continue
++    case "$VOLS" in *" $vol "*) continue ;; esac
++    VOLS="$VOLS $vol"
++done
++VOLS=$(printf '%s' "$VOLS" | sed 's/^ *//; s/ *$//')
 +
-+if [ "$(id -u)" = "0" ]; then
-+    APP_USER="${TRIM_USERNAME:-dsh-runner}"
-+    if [ -f "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
-+        bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
-+    fi
-+    RUNUSER=$(command -v runuser 2>/dev/null || echo /usr/sbin/runuser)
-+    exec "$RUNUSER" -u "$APP_USER" -- "$0" "$@" || exit 1
-+fi
++# Write discovered volume roots for the helper.
++if [ -n "$VOLS" ]; then
++    printf '%s\n' "$VOLS" > /etc/dsh-vol1-perm.volumes 2>/dev/null || log "write volumes file failed"
+ fi
+ 
++# Fix every discovered root and its ancestor chain.
++for v in $VOLS; do
++    p="$v"
++    while [ -n "$p" ] && [ -d "$p" ]; do
++        perms=$(stat -c %A "$p" 2>/dev/null)
++        case "$perms" in
++          d??????r?x) ;;
++          *)
++            chmod o+rx "$p" 2>/dev/null || log "chmod o+rx $p failed"
++            ;;
++        esac
++        [ "$p" = "/" ] && break
++        np=$(dirname "$p")
++        [ "$np" = "$p" ] && break
++        p="$np"
++    done
++done
++log "processed volume roots: $VOLS"
 +
- . "$TRIM_APPDEST/bin/dsh-lib.sh"
- load_conf
- save_port
+ install -m 755 "$DIR/dsh-vol1-perm" /usr/local/bin/dsh-vol1-perm 2>/dev/null || log "install helper failed"
+ install -m 644 "$DIR/dsh-vol1-perm.service" /etc/systemd/system/dsh-vol1-perm.service 2>/dev/null || log "install service failed"
+ install -m 644 "$DIR/dsh-vol1-perm.timer" /etc/systemd/system/dsh-vol1-perm.timer 2>/dev/null || log "install timer failed"
+diff --git a/appcenter/bin/dsh-vol1-perm.service b/appcenter/bin/dsh-vol1-perm.service
+index ec7ea31..a05961b 100644
+--- a/appcenter/bin/dsh-vol1-perm.service
++++ b/appcenter/bin/dsh-vol1-perm.service
+@@ -1,5 +1,5 @@
+ [Unit]
+-Description=Keep /vol1 readable so DSH attachment persistence can fsync every ancestor
++Description=Keep fnOS volume roots readable so DSH attachment persistence can fsync every ancestor
+ Documentation=file:/usr/local/bin/dsh-vol1-perm
+ 
+ [Service]
 diff --git a/var-apps/cmd/install_callback b/var-apps/cmd/install_callback
-index 1581d97..ac8d7dc 100644
+index ac8d7dc..c34a9ec 100644
 --- a/var-apps/cmd/install_callback
 +++ b/var-apps/cmd/install_callback
-@@ -7,6 +7,11 @@ load_conf
+@@ -7,7 +7,7 @@ load_conf
  mkdir -p "$TRIM_PKGETC" "$TRIM_PKGVAR/log" "$TRIM_PKGVAR/runtime" "$TRIM_PKGVAR/workspace"
  chmod 755 "$TRIM_PKGVAR" 2>/dev/null
  
-+# root 生命周期第一步：修复 /vol1 权限并安装 dsh-vol1-perm.timer 守护
-+if [ -f "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
-+    bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
-+fi
-+
- # 默认配置（用户可改镜像源）
- if [ ! -f "$TRIM_PKGETC/dsh.conf" ]; then
-     cat > "$TRIM_PKGETC/dsh.conf" <<EOF
-@@ -35,20 +40,18 @@ ensure_node_runtime || exit 1
- 
- # 可执行权限
- chmod 755 "$TRIM_APPDEST/bin/"*.sh 2>/dev/null
-+chmod 755 "$TRIM_APPDEST/bin/dsh-vol1-perm" 2>/dev/null
- chmod 755 "$TRIM_APPDEST/bin/dsh-proxy.mjs" 2>/dev/null
- chmod 755 "$TRIM_APPDEST/ui/index.cgi" 2>/dev/null
- 
--# 关键：安装回调以 root 运行，必须把数据/配置目录交给运行用户，
--# 否则启动后写 web.url、日志等会 Permission denied，状态页显示未就绪。
-+# 安装回调以 root 运行，必须把数据/配置目录交给运行用户，
-+# 否则服务降权后写 web.url、日志等会 Permission denied，状态页显示未就绪。
- chown -R dsh-runner:dsh-runner "$TRIM_PKGVAR" "$TRIM_PKGETC" 2>/dev/null || true
- chmod 755 "$TRIM_PKGVAR" "$TRIM_PKGETC" 2>/dev/null || true
- 
- # 把控制面板地址按本机实际 IP 写进「应用说明」与「设置页提示」。
--# 实测结论：本回调（以及 cmd/main、upgrade/config 回调）都是以应用用户 dsh-runner
--# 执行的，而 /var/apps/<app>/manifest 属于 root、目录也不可写 —— 这里写不进去，
--# 会静默跳过（refresh_app_text 内部有 -w 判断）。
--# 真正生效的写入点在 app/ui/index.cgi：CGI 网关以 root 执行，每次打开控制面板时同步一次。
--# 这里保留调用：万一将来 fnOS 改成 root 执行回调，就能立刻生效。
-+# 0.3.14 起本回调以 root 运行，可直接写入 /var/apps/<app>/wizard/config；
-+# app/ui/index.cgi 的 root 入口仍会在打开面板时同步。
- refresh_app_text
- 
- exit 0
+-# root 生命周期第一步：修复 /vol1 权限并安装 dsh-vol1-perm.timer 守护
++# root 生命周期第一步：修复 DSH_HOME 所在卷根权限并安装 dsh-vol1-perm.timer 守护
+ if [ -f "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
+     bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
+ fi
 diff --git a/var-apps/cmd/main b/var-apps/cmd/main
-index f62f34b..ec09b4e 100644
+index ec09b4e..ca25557 100644
 --- a/var-apps/cmd/main
 +++ b/var-apps/cmd/main
-@@ -1,6 +1,18 @@
- #!/bin/bash
- # cmd/main —— 运行控制：start / stop / status
- set -u
-+
-+# 本应用以 root 运行生命周期脚本（为了修复 /vol1 权限并安装 systemd 守护）。
-+# 需要真正运行 DSH/代理的部分降权到应用用户，保持原有数据属主与安全边界。
-+if [ "$(id -u)" = "0" ]; then
-+    APP_USER="${TRIM_USERNAME:-dsh-runner}"
-+    if [ "${1:-}" = "start" ] && [ -f "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
-+        bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
-+    fi
-+    RUNUSER=$(command -v runuser 2>/dev/null || echo /usr/sbin/runuser)
-+    exec "$RUNUSER" -u "$APP_USER" -- "$0" "$@" || exit 1
-+fi
-+
- . "$TRIM_APPDEST/bin/dsh-lib.sh"
- load_conf
- mkdir -p "$TRIM_PKGVAR/log"
+@@ -19,19 +19,19 @@ mkdir -p "$TRIM_PKGVAR/log"
+ 
+ case "$1" in
+   start)
+-    # /vol1 可读性自检 —— DSH 附件持久化要把 DSH_HOME 的所有祖先目录 open(O_RDONLY)+fsync
+-    # 直到文件系统根；/vol1 默认 d---------，dsh-runner 读不开 → 图片/文件附件一律 EACCES。
+-    # ⚠️ 本应用按 config/privilege(run-as=package) 以 dsh-runner 运行，**无权**自行 chmod
+-    #    /vol1（属主 root，chmod → EPERM）。真正的修复由 root cron 的 dsh-vol1-perm 兜底
+-    #    （每分钟幂等检查）；这里只做显式告警，绝不再把失败吞掉。
+-    _vol1_mode=$(stat -c %a /vol1 2>/dev/null)
+-    if [ -n "$_vol1_mode" ] && [ $(( (0$_vol1_mode & 7) & 5 )) -ne 5 ]; then
+-        echo "[$(date -Is)] ERROR: /vol1 mode=$_vol1_mode —— dsh-runner 无法 open 该目录，" \
+-             "图片/文件附件将全部失败。请以 root 执行: chmod o+rx /vol1" \
+-             >> "$TRIM_PKGVAR/log/dsh-attach-perm.log"
+-        echo "警告: /vol1 权限不足（mode=$_vol1_mode），附件功能不可用；请以 root 执行 chmod o+rx /vol1" >&2
+-    fi
+-    unset _vol1_mode
++    # DSH 附件持久化会把 DSH_HOME 的所有祖先目录 open(O_RDONLY)+fsync，直到文件系统根。
++    # DSH_HOME 可能位于 /vol1、/vol2……，这里检查实际 DSH_HOME 的每个祖先目录是否可读。
++    _home_ancestor="$TRIM_PKGVAR/dsh-home"
++    while [ -n "$_home_ancestor" ] && [ "$_home_ancestor" != "/" ]; do
++        _anc_mode=$(stat -c %a "$_home_ancestor" 2>/dev/null)
++        if [ -n "$_anc_mode" ] && [ $(( (0$_anc_mode & 7) & 5 )) -ne 5 ]; then
++            echo "[$(date -Is)] ERROR: $_home_ancestor mode=$_anc_mode —— dsh-runner 无法 open 该目录，" \
++                 "图片/文件附件将全部失败。请以 root 执行: chmod o+rx $_home_ancestor" \
++                 >> "$TRIM_PKGVAR/log/dsh-attach-perm.log"
++        fi
++        _home_ancestor=$(dirname "$_home_ancestor")
++    done
++    unset _home_ancestor _anc_mode
+     # 0. 按当前 IP 刷新「应用说明 / 设置页」里的控制面板地址（DHCP 换 IP 也能跟上）
+     refresh_app_text
+     # 安装回调执行时应用中心的 manifest 可能还没落到 /var/apps/<app>/，
 diff --git a/var-apps/cmd/uninstall_callback b/var-apps/cmd/uninstall_callback
-index 6644264..cbf7c5a 100644
+index cbf7c5a..37cc93d 100644
 --- a/var-apps/cmd/uninstall_callback
 +++ b/var-apps/cmd/uninstall_callback
-@@ -20,4 +20,13 @@ if [ -n "$VAR" ] && [ -f "$VAR/uninstall-purge" ]; then
+@@ -20,12 +20,13 @@ if [ -n "$VAR" ] && [ -f "$VAR/uninstall-purge" ]; then
      fi
  fi
  
-+# 清理本应用安装的系统级 /vol1 权限守护（root 生命周期）
-+if [ "$(id -u)" = "0" ]; then
-+    systemctl disable --now dsh-vol1-perm.timer >/dev/null 2>&1 || true
-+    rm -f /etc/systemd/system/dsh-vol1-perm.timer \
-+          /etc/systemd/system/dsh-vol1-perm.service \
-+          /usr/local/bin/dsh-vol1-perm
-+    systemctl daemon-reload >/dev/null 2>&1 || true
-+fi
-+
- exit 0
-diff --git a/var-apps/cmd/upgrade_callback b/var-apps/cmd/upgrade_callback
-index 008ada2..e8471ad 100644
---- a/var-apps/cmd/upgrade_callback
-+++ b/var-apps/cmd/upgrade_callback
-@@ -6,6 +6,9 @@ load_conf
+-# 清理本应用安装的系统级 /vol1 权限守护（root 生命周期）
++# 清理本应用安装的系统级卷根权限守护（root 生命周期）
+ if [ "$(id -u)" = "0" ]; then
+     systemctl disable --now dsh-vol1-perm.timer >/dev/null 2>&1 || true
+     rm -f /etc/systemd/system/dsh-vol1-perm.timer \
+           /etc/systemd/system/dsh-vol1-perm.service \
+-          /usr/local/bin/dsh-vol1-perm
++          /usr/local/bin/dsh-vol1-perm \
++          /etc/dsh-vol1-perm.volumes
+     systemctl daemon-reload >/dev/null 2>&1 || true
+ fi
  
- mkdir -p "$TRIM_PKGETC" "$TRIM_PKGVAR/log" "$TRIM_PKGVAR/runtime" "$TRIM_PKGVAR/workspace"
- chmod 755 "$TRIM_PKGVAR" 2>/dev/null
-+if [ -x "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" ]; then
-+    bash "$TRIM_APPDEST/bin/dsh-vol1-perm-setup.sh" >/dev/null 2>&1 || true
-+fi
- [ -f "$TRIM_PKGETC/dsh.conf" ] || {
-     cat > "$TRIM_PKGETC/dsh.conf" <<EOF
- NPM_REGISTRY="$NPM_REGISTRY"
-@@ -15,8 +18,13 @@ EOF
- save_port
- ensure_node_runtime || exit 1
- chmod 755 "$TRIM_APPDEST/bin/"*.sh 2>/dev/null
-+chmod 755 "$TRIM_APPDEST/bin/dsh-vol1-perm" 2>/dev/null
-+chmod 755 "$TRIM_APPDEST/bin/dsh-proxy.mjs" 2>/dev/null
- chmod 755 "$TRIM_APPDEST/ui/index.cgi" 2>/dev/null
- 
--# 升级场景下旧 manifest 已存在，root 可直接把控制面板地址写进去
-+# root 回调会把新解出的运行时写成 root 属主，交还给服务用户
-+chown -R dsh-runner:dsh-runner "$TRIM_PKGVAR" "$TRIM_PKGETC" 2>/dev/null || true
-+
-+# 升级场景下 manifest 已存在，root 可写 wizard/config
- refresh_app_text
- exit 0
-diff --git a/var-apps/config/privilege b/var-apps/config/privilege
-index 95bc274..01e49c8 100644
---- a/var-apps/config/privilege
-+++ b/var-apps/config/privilege
-@@ -1,6 +1,6 @@
- {
-   "defaults": {
--    "run-as": "package"
-+    "run-as": "root"
-   },
-   "username": "dsh-runner",
-   "groupname": "dsh-runner"
 diff --git a/var-apps/manifest b/var-apps/manifest
-index 76becf8..f8e3fda 100644
+index f8e3fda..e6fd711 100644
 --- a/var-apps/manifest
 +++ b/var-apps/manifest
 @@ -1,5 +1,5 @@
  appname               = deepseek-harness
--version               = 0.3.13
-+version               = 0.3.14
+-version               = 0.3.14
++version               = 0.3.15
  display_name          = DeepSeek Harness
  desc                  = DeepSeek Harness（DSH）官方开源 Agent 工作台的非官方飞牛打包。本地运行 Web UI，基于『一切皆插件』架构，可对话办公、写代码、跑后台任务、安装扩展插件。内置 Node.js 运行时与 DSH 离线安装负载（x86_64 / ARM64 双架构），首次启动无需联网即可就绪；安装完成后自动检测 Node 与 DSH 官方更新，有新版本时后台经 npm 升级。支持自定义端口、桌面窗口打开与端口直连。<br><a href='/cgi/ThirdParty/deepseek-harness/index.cgi/?panel=1' target='_blank' rel='noopener'>版本升级地址 / Update panel</a>（应用中心内直接点开即可检查与升级；地址随你访问 NAS 的方式自动匹配，无需关心 IP）
  maintainer            = Community Packager
@@ -287,6 +281,6 @@ index 76becf8..f8e3fda 100644
  ctl_stop              = true
  desktop_uidir         = ui
  desktop_applaunchname = deepseek-harness.main
--changelog             = 0.3.13：内置反向代理改为 HTTP 代理，支持控制面板填写可信 IP 段（CIDR），Host 命中网段时自动重写 Host/Origin，兼容节点小宝等虚拟 IP 段；支持 IPv4/IPv6 双栈监听。
-+changelog             = 0.3.14：安装/升级自动修复 /vol1 权限并部署 dsh-vol1-perm systemd 守护，修复图片/文件附件 EACCES；生命周期以 root 运行并在启动服务前降权到 dsh-runner；保留 0.3.13 的 CIDR/HTTP 反代改动。
+-changelog             = 0.3.14：安装/升级自动修复 /vol1 权限并部署 dsh-vol1-perm systemd 守护，修复图片/文件附件 EACCES；生命周期以 root 运行并在启动服务前降权到 dsh-runner；保留 0.3.13 的 CIDR/HTTP 反代改动。
++changelog             = 0.3.15：权限守护从固定 /vol1 扩展为自动发现所有 /vol<N> 卷根（DSH_HOME 在 /vol2 等同样生效），修复卷根被重置为 d--------- 导致上传失败；保留 0.3.14 的全部修复。
  checksum              = 7418534e6226d5b74e71d38f13750660

@@ -1,5 +1,5 @@
 [Unit]
-Description=Keep /vol1 readable so DSH attachment persistence can fsync every ancestor
+Description=Keep fnOS volume roots readable so DSH attachment persistence can fsync every ancestor
 Documentation=file:/usr/local/bin/dsh-vol1-perm
 
 [Service]

@@ -1,6 +1,4 @@
-# FnOS-DeepSeek-Harness
-
-DeepSeek Harness 的飞牛 fnOS 非官方打包（x86_64 / ARM64）。
+# FnOS-DeepSeek-Harness\n\nDeepSeek Harness 的飞牛 fnOS 非官方打包（x86_64 / ARM64）。
 
 本仓库提供可编辑源码、版本变更记录，以及可在 fnOS 应用中心手动安装的 `.fpk` 安装包（发布在 GitHub Releases）。
 
@@ -8,10 +6,10 @@ DeepSeek Harness 的飞牛 fnOS 非官方打包（x86_64 / ARM64）。
 
 ## 最新版本
 
-当前版本：**v0.3.14**
+当前版本：**v0.3.15**
 
-- Release：<https://github.com/Frankzhang854/FnOS-DeepSeek-Harness/releases/tag/v0.3.14>
-- 安装包：`deepseek-harness-0.3.14-all.fpk`
+- Release：<https://github.com/Frankzhang854/FnOS-DeepSeek-Harness/releases/tag/v0.3.15>
+- 安装包：`deepseek-harness-0.3.15-all.fpk`
 - 更新记录：[CHANGELOG.md](CHANGELOG.md)
 
 发布包为未签名 fpk，适合本机侧载/调试。
@@ -29,9 +27,10 @@ DeepSeek Harness 的飞牛 fnOS 非官方打包（x86_64 / ARM64）。
   - 填写 CIDR 后，代理对命中网段的 Host 自动重写 Host/Origin，使 DSH 接受；
   - 支持 IPv4 / IPv6 CIDR，保存后立即生效；
   - 不命中网段的 Host 仍按 DSH 自身的精确 trustedHosts 规则校验。
-- `/vol1` 附件权限修复：
-  - 安装/升级时自动修复 `/vol1` 可读权限；
-  - 安装 `dsh-vol1-perm.timer` 每 30 秒检查，防止飞牛把 `/vol1` 重置为不可读；
+- 附件权限修复（0.3.15 起支持所有 `/vol<N>` 卷根）：
+- 安装/升级时自动修复 `/vol1` 可读权限；
+- 0.3.15 起权限守护自动发现所有 `/vol<N>` 卷根（`/vol1`、`/vol2`、`/vol00` 等），DSH_HOME 位于其他卷时同样修复；
+- 安装 `dsh-vol1-perm.timer` 每 30 秒检查，防止飞牛把 `/vol1` 重置为不可读；
   - 解决图片/文件上传时的 `EACCES: permission denied, open '/vol1'`。
 - 适配 fnOS 的 root 生命周期：只有安装/升级/启动前的特权准备以 root 执行，DSH 与反向代理服务本身降权到 `dsh-runner` 运行。
 
@@ -176,7 +175,7 @@ NODE_MIRROR="https://registry.npmmirror.com/-/binary/node"
 
 - 应用中心：停止 → 启动。
 - 控制面板：下载更新后点击「立即生效」。
-- DSH 本体与 Node 运行时由应用内更新脚本管理；应用包版本（`0.3.14`）需要安装新的 fpk 才会变化。
+- DSH 本体与 Node 运行时由应用内更新脚本管理；应用包版本（`0.3.15`）需要安装新的 fpk 才会变化。
 
 ### 手动重装 /vol1 守护
 
@@ -234,14 +233,14 @@ fnpack build --nosign
     ├── var-apps/           # manifest、cmd、config、wizard、图标
     ├── appconf/            # dsh.conf 示例
     ├── original-scripts/   # 0.3.13 基线备份
-    ├── PATCH.diff          # 0.3.13 → 0.3.14 差异
+├── PATCH.diff          # 0.3.14 → 0.3.15 差异
     └── SHA256SUMS.txt      # 关键文件校验和
 ```
 
 ## 版本管理
 
-- 版本号遵循 `MAJOR.MINOR.PATCH`，当前为 `0.3.14`。
-- 每个版本使用 Git tag（如 `v0.3.14`）并在 GitHub Releases 发布对应 `.fpk` 和校验文件。
+- 版本号遵循 `MAJOR.MINOR.PATCH`，当前为 `0.3.15`。
+- 每个版本使用 Git tag（如 `v0.3.15`）并在 GitHub Releases 发布对应 `.fpk` 和校验文件。
 - 变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 - 历史版本保留在 Releases 中，不覆盖已发布资产。
 
